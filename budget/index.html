@@ -362,6 +362,7 @@
       </div>
       <div class="chips scroll" id="presets"></div>
     </div>
+    <div class="card" id="incomeCard"></div>
     <div class="card"><div class="label"><span class="ic blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 6-6"/></svg></span>Spending pace</div><div class="cardsub" id="paceSub"></div><div id="paceChart" class="mt3"></div></div>
     <div class="glance" id="glance"></div>
     <div class="card" id="catsCard"></div>
@@ -456,9 +457,26 @@
   <!-- ===================== PLAN ===================== -->
   <section id="v-plan" class="hide">
     <div class="card">
-      <div class="label mb3"><span class="ic green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8M12 18V6"/></svg></span>Monthly take-home income</div>
-      <div class="money mb3"><span>$</span><input type="text" id="incomeInput" inputmode="decimal" placeholder="0.00" /></div>
-      <div id="incomeSummary"></div>
+      <div class="label"><span class="ic green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8M12 18V6"/></svg></span>Income</div>
+      <div class="cardsub">Recurring income is added to Activity automatically on each payday. Log overtime and one-off money with the + button.</div>
+      <div id="incomeList" class="mt3"></div>
+      <button class="btn wide green mt3" data-act="addIncome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>Add recurring income</button>
+      <div id="legacyIncome" class="mt4 hide">
+        <label class="fieldlabel" for="incomeInput">Or just enter one monthly estimate</label>
+        <div class="money"><span>$</span><input type="text" id="incomeInput" inputmode="decimal" placeholder="0.00" /></div>
+      </div>
+      <div id="incomeSummary" class="mt4"></div>
+    </div>
+
+    <div class="card">
+      <div class="label"><span class="ic green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z"/><path d="M7 7h.01"/></svg></span>Income categories</div>
+      <div class="cardsub">Sort money coming in, like paychecks, overtime, your wife's income or VA benefits.</div>
+      <div id="incCatEdit" class="mt3"></div>
+      <div class="sectiontitle mt4 mb2">New income category</div>
+      <div class="grid2" style="grid-template-columns:1fr auto">
+        <input type="text" id="newIncCat" placeholder="e.g. Side job, Rental income" autocomplete="off" />
+        <button class="btn green" data-act="addIncCat">Add</button>
+      </div>
     </div>
 
     <div class="card">
@@ -567,8 +585,14 @@
     return {
       v:1, income:0,
       cats: names.map(function(n,i){ return {id:uid(), name:n, budget:0, color:COLORS[i]}; }),
+      incCats: defaultIncCats(), incomes:[],
       tx:[], presets:[], bills:[], goals:[], debts:[], debtPlan:{strategy:"avalanche", extra:0}
     };
+  }
+  // Income categories: this colour order is colorblind-checked in light and dark.
+  var INC_COLORS = ["#008a17","#257de0","#f2a600","#6a4ce2","#ee7fac","#00b894","#f47230","#ec4647","#0891B2","#64748B"];
+  function defaultIncCats(){
+    return ["Paycheck","Overtime","Wife's income","VA benefits","Other income"].map(function(n,i){ return {id:uid(), name:n, color:INC_COLORS[i]}; });
   }
   function load(){
     try{
@@ -584,6 +608,12 @@
     s.debts.forEach(function(d){ d.balance=Number(d.balance)||0; d.start=Math.max(Number(d.start)||0, d.balance); d.apr=Number(d.apr)||0; d.min=Number(d.min)||0; });
     if(!s.debtPlan || typeof s.debtPlan!=="object") s.debtPlan = {strategy:"avalanche", extra:0};
     if(!s.cats.length) s.cats = defaults().cats;
+    if(!Array.isArray(s.incCats) || !s.incCats.length) s.incCats = defaultIncCats();
+    if(!Array.isArray(s.incomes)) s.incomes = [];
+    s.incomes.forEach(function(r){ if(!r.log || typeof r.log!=="object") r.log={}; r.amt=Number(r.amt)||0; });
+    // Older income entries had no category: sort them by their note.
+    var ids = s.incCats.map(function(c){ return c.id; });
+    s.tx.concat(s.presets).forEach(function(t){ if(t.type==="inc" && ids.indexOf(t.cat)<0) t.cat = guessIncCat(t.note||t.name||"", s.incCats); });
     return s;
   }
   var S = load();
@@ -599,6 +629,23 @@
   function findBy(arr, id){ for(var i=0;i<arr.length;i++) if(arr[i].id===id) return arr[i]; return null; }
   function firstCatNamed(n){ for(var i=0;i<S.cats.length;i++) if(S.cats[i].name.toLowerCase()===n.toLowerCase()) return S.cats[i].id; return null; }
   function catOptions(selId){ return S.cats.map(function(c){ return '<option value="'+c.id+'"'+(c.id===selId?' selected':'')+'>'+esc(c.name)+'</option>'; }).join(""); }
+  function incCat(id){ return findBy(S.incCats, id); }
+  function incCatName(id){ var c=incCat(id); return c?c.name:"Income"; }
+  function incCatColor(id){ var c=incCat(id); return c?tc(c.color):tc("#059669"); }
+  function incCatOptions(selId){ return S.incCats.map(function(c){ return '<option value="'+c.id+'"'+(c.id===selId?' selected':'')+'>'+esc(c.name)+'</option>'; }).join(""); }
+  function txCatName(t){ return t.type==="inc" ? incCatName(t.cat) : catName(t.cat); }
+  function txColor(t){ return t.type==="inc" ? incCatColor(t.cat) : catColor(t.cat); }
+  function nextIncColor(){ var used = S.incCats.map(function(c){ return c.color; }); for(var i=0;i<INC_COLORS.length;i++) if(used.indexOf(INC_COLORS[i])<0) return INC_COLORS[i]; return "#64748B"; }
+  // Guess an income category from a name or note.
+  function guessIncCat(name, cats){
+    cats = cats || S.incCats;
+    var n = String(name||"").toLowerCase(), rules = [
+      [/overtime|\bot\b|extra shift|bonus/, "Overtime"], [/wife|spouse|husband|partner/, "Wife's income"],
+      [/\bva\b|veteran|disability|benefit/, "VA benefits"], [/pay|salary|wage|check|direct dep/, "Paycheck"]];
+    function named(x){ for(var i=0;i<cats.length;i++) if(cats[i].name.toLowerCase()===x.toLowerCase()) return cats[i].id; return null; }
+    for(var i=0;i<rules.length;i++) if(rules[i][0].test(n)){ var id = named(rules[i][1]); if(id) return id; }
+    return named("Other income") || (cats[cats.length-1] && cats[cats.length-1].id) || null;
+  }
   function nextColor(){ var used = S.cats.map(function(c){ return c.color; }); for(var i=0;i<COLORS.length;i++) if(used.indexOf(COLORS[i])<0) return COLORS[i]; return "#64748B"; }
 
   // ---------- theme ----------
@@ -643,6 +690,61 @@
       .sort(function(x,y){ return x.due<y.due?-1:x.due>y.due?1:0; });
   }
   function daysBetween(a,b){ var A=a.split("-").map(Number), B=b.split("-").map(Number); return Math.round((new Date(B[0],B[1]-1,B[2]) - new Date(A[0],A[1]-1,A[2]))/86400000); }
+
+  // ---------- recurring income ----------
+  var FREQ = {biweekly:"Every 2 weeks", weekly:"Every week", semimonthly:"Twice a month", monthly:"Once a month"};
+  function dParse(s){ var a=s.split("-").map(Number); return new Date(a[0],a[1]-1,a[2],12); }
+  function dStr(d){ return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate()); }
+  function addDays(s,n){ var d=dParse(s); d.setDate(d.getDate()+n); return dStr(d); }
+  // Every payday of a source between a and b (inclusive). Weekly and every-2-week schedules
+  // count forward and backward from the payday the user gave, so past months project correctly too.
+  function paydays(src, a, b){
+    var out = [];
+    if(a > b) return out;
+    if(src.freq==="weekly" || src.freq==="biweekly"){
+      var step = src.freq==="weekly" ? 7 : 14;
+      var d = addDays(src.first, Math.ceil(daysBetween(src.first, a)/step)*step);
+      while(d <= b && out.length < 800){ if(!(d > TODAY && d < src.first)) out.push(d); d = addDays(d, step); }
+    } else {
+      var days = src.freq==="semimonthly" ? [src.d1, src.d2] : [src.d1], ym = ymOf(a), guard = 0;
+      while(ym <= ymOf(b) && guard++ < 800){
+        days.forEach(function(dd){ var x = ym+"-"+pad(Math.min(dd, daysIn(ym))); if(x>=a && x<=b && out.indexOf(x)<0) out.push(x); });
+        ym = shiftYm(ym, 1);
+      }
+      out.sort();
+    }
+    return out;
+  }
+  function monthStart(ym){ return ym+"-01"; }
+  function monthEnd(ym){ return ym+"-"+pad(daysIn(ym)); }
+  function typicalMonthly(src){ return Math.round(src.freq==="biweekly" ? src.amt*26/12 : src.freq==="weekly" ? src.amt*52/12 : src.freq==="semimonthly" ? src.amt*2 : src.amt); }
+  // Income used for planning: the typical month from recurring income, or the single estimate.
+  function planIncome(){ return S.incomes.length ? S.incomes.reduce(function(a,r){ return a+typicalMonthly(r); },0) : S.income; }
+  function expectedIncome(ym){ return S.incomes.reduce(function(a,r){ return a + r.amt*paydays(r, monthStart(ym), monthEnd(ym)).length; },0); }
+  function nextPayday(src, after){ return paydays(src, after, addDays(after, 70))[0] || null; }
+  function scheduleText(src){
+    if(src.freq==="semimonthly") return "On the "+ordinal(src.d1)+" and "+ordinal(src.d2);
+    if(src.freq==="monthly") return "Monthly on the "+ordinal(src.d1);
+    return FREQ[src.freq];
+  }
+  // Log every payday that has arrived and isn't logged yet (or was deleted on purpose).
+  function runRecurring(){
+    var added = [];
+    S.incomes.forEach(function(src){
+      paydays(src, src.first, TODAY).forEach(function(d){
+        if(src.log[d]) return;
+        var t = {id:uid(), ts:Date.now(), type:"inc", amt:src.amt, cat:src.cat, note:src.name, date:d, inc:src.id, occ:d};
+        S.tx.push(t); src.log[d] = t.id; added.push(t);
+      });
+    });
+    if(added.length) save();
+    return added;
+  }
+  function announceAdded(added){
+    if(!added.length) return;
+    var total = added.reduce(function(a,t){ return a+t.amt; },0);
+    toast(added.length===1 ? added[0].note+" added: "+money(added[0].amt) : plural(added.length,"payday")+" added: "+money(total));
+  }
 
   // ---------- debt math ----------
   function monthlyInterest(d){ return Math.round(d.balance*d.apr/1200); }
@@ -813,7 +915,7 @@
     var perDay = daysLeft>0 ? Math.floor(Math.max(0,free)/daysLeft) : 0;
 
     var needs = [];
-    if(!S.income) needs.push("your monthly income");
+    if(!planIncome()) needs.push("your income");
     if(!budget) needs.push("budgets for your categories");
     $("setupNudge").innerHTML = needs.length ?
       '<div class="card" style="border-color:var(--acc)"><div class="label"><span class="ic blue">'+ICON_ALERT+'</span>Get set up</div><p class="tip" style="margin:8px 0 12px">Add '+needs.join(" and ")+' so the app can work out what\'s safe to spend each day.</p><button class="btn" data-act="tab" data-v="plan">Open Plan</button></div>' : "";
@@ -832,12 +934,15 @@
       else if(free<0) h += '<div class="hbanner">'+ICON_ALERT+'Unpaid bills ('+money(unpaidSum)+') are more than what\'s left.</div>';
       else if(dayNum>=Math.ceil(dim*0.4) && spent/budget < dayNum/dim - 0.05) h += '<div class="hbanner">'+ICON_OK+'You\'re spending slower than the month is going. Nice.</div>';
     }
-    if(inc) h += '<div class="hs" style="position:relative;z-index:1;margin-top:10px">Income logged this month: <b>'+money(inc)+'</b></div>';
+    var expInc = expectedIncome(ym);
+    if(inc || expInc) h += '<div class="hs" style="position:relative;z-index:1;margin-top:10px">Income this month: <b>'+money0(inc)+'</b>'+(expInc? ' of '+money0(expInc)+' expected' : '')+'</div>';
     $("hero").innerHTML = h;
 
     $("presets").innerHTML = S.presets.length ? S.presets.map(function(p){
-      return '<button class="chip big" data-act="usePreset" data-v="'+p.id+'"><span class="row gap2" style="font-size:13px;color:var(--sub)"><span class="dot" style="background:'+(p.type==="inc"?tc("#059669"):catColor(p.cat))+'"></span>'+esc(p.name)+'</span><span class="amt num">'+(p.type==="inc"?"+":"")+money(p.amt)+'</span></button>';
+      return '<button class="chip big" data-act="usePreset" data-v="'+p.id+'"><span class="row gap2" style="font-size:13px;color:var(--sub)"><span class="dot" style="background:'+(p.type==="inc"?incCatColor(p.cat):catColor(p.cat))+'"></span>'+esc(p.name)+'</span><span class="amt num">'+(p.type==="inc"?"+":"")+money(p.amt)+'</span></button>';
     }).join("") : '<span class="tip" style="white-space:normal">Tap <b>+</b> to add a transaction. Tick "Save as a quick-add button" for things you buy often, and they\'ll show up here for one-tap logging.</span>';
+
+    renderIncomeCard(ym, list, inc, expInc);
 
     // spending pace: running total by day vs an even pace to the budget
     var byDay = []; for(var i=0;i<dim;i++) byDay.push(0);
@@ -886,6 +991,47 @@
     $("upcoming").innerHTML = uh;
   }
 
+  function renderIncomeCard(ym, list, inc, expInc){
+    var h = '<div class="row between mb2"><div class="label"><span class="ic green">'+ICON_COIN+'</span>Income this month</div><button class="link" data-act="tab" data-v="plan">Manage</button></div>';
+    if(!S.incomes.length && !inc){
+      $("incomeCard").innerHTML = h + '<p class="tip" style="margin:4px 0 12px">Add your paycheck, VA benefits and any other regular income once. Each payday is then logged for you automatically.</p><button class="btn green" data-act="addIncome">Add recurring income</button>';
+      return;
+    }
+    var goal = Math.max(expInc, inc);
+    h += '<div class="row between" style="align-items:flex-end;margin-top:6px"><div><div class="num" style="font-size:28px;font-weight:800;letter-spacing:-.01em;color:var(--good)">'+money0(inc)+'</div><div class="note">received'+(expInc? ' of '+money0(expInc)+' expected' : '')+'</div></div>';
+    var threeCheck = S.incomes.filter(function(r){ return r.freq==="biweekly" && paydays(r, monthStart(ym), monthEnd(ym)).length===3; });
+    if(threeCheck.length) h += '<span class="pill good">3-paycheck month</span>';
+    else if(inc > expInc && expInc) h += '<span class="pill good">+'+money0(inc-expInc)+' extra</span>';
+    h += '</div>';
+    if(goal) h += '<div class="bar mt3"><span style="width:'+pct(inc, goal)+'%;background:var(--good)"></span></div>';
+    // this month's paydays
+    var rows = [];
+    S.incomes.forEach(function(r){ paydays(r, monthStart(ym), monthEnd(ym)).forEach(function(d){ rows.push({r:r, d:d}); }); });
+    rows.sort(function(a,b){ return a.d<b.d?-1:a.d>b.d?1:0; });
+    if(rows.length){
+      h += '<ul class="list" style="margin-top:6px">'+rows.map(function(x){
+        var logged = x.r.log[x.d], got = logged && logged!=="skip" ? findBy(S.tx, logged) : null, pill, why = "";
+        if(got) pill = '<span class="pill good">Received</span>';
+        else if(x.d <= TODAY){
+          why = logged==="skip" ? " · deleted" : " · before you set it up";
+          pill = '<button class="ghost sm" data-act="logPayday" data-v="'+x.r.id+'|'+x.d+'">Add</button>';
+        } else {
+          var dd = daysBetween(TODAY, x.d);
+          pill = '<span class="pill mute">'+(dd===1? "Tomorrow" : "In "+dd+" days")+'</span>';
+        }
+        return '<li><span class="dot" style="background:'+incCatColor(x.r.cat)+'"></span><div class="grow"><div class="t1">'+esc(x.r.name)+'</div><div class="t2">'+prettyDate(x.d,{weekday:"short",month:"short",day:"numeric"})+why+'</div></div>'+pill+'<div class="amtcol num" style="min-width:76px">'+money(got? got.amt : x.r.amt)+'</div></li>';
+      }).join("")+'</ul>';
+    }
+    // where it came from
+    if(inc){
+      var by = {}; list.forEach(function(t){ if(t.type==="inc") by[t.cat] = (by[t.cat]||0) + t.amt; });
+      h += '<div class="sectiontitle mt3 mb2">Where it came from</div>'+segBar(topParts(Object.keys(by).map(function(k){ return {label:incCatName(k), value:by[k], color:incCatColor(k)}; })), inc);
+    }
+    var nexts = S.incomes.map(function(r){ return {r:r, d:nextPayday(r, addDays(TODAY,1))}; }).filter(function(x){ return x.d; }).sort(function(a,b){ return a.d<b.d?-1:1; });
+    if(nexts.length) h += '<p class="note" style="margin:10px 0 0">Next payday: <b>'+prettyDate(nexts[0].d,{weekday:"long",month:"short",day:"numeric"})+'</b> · '+esc(nexts[0].r.name)+' '+money(nexts[0].r.amt)+'</p>';
+    $("incomeCard").innerHTML = h;
+  }
+
   function billRow(x, ym, editable){
     var d = daysBetween(TODAY, x.due), pill;
     if(x.paid) pill = '<span class="pill good">Paid</span>';
@@ -926,10 +1072,15 @@
     if(prev){ var diff = spent - prev; s += '<p class="note" style="margin:12px 0 0">'+(diff>=0? money(diff)+" more" : money(-diff)+" less")+' than '+monthName(shiftYm(ym,-1))+' ('+money(prev)+').</p>'; }
     var by = spentByCat(list);
     if(spent){ s += '<div class="sectiontitle mt4 mb2">Where it went</div>'+segBar(topParts(Object.keys(by).map(function(k){ return {label:catName(k), value:by[k], color:catColor(k)}; })), spent); }
+    if(inc){
+      var ib = {}; list.forEach(function(t){ if(t.type==="inc") ib[t.cat] = (ib[t.cat]||0) + t.amt; });
+      s += '<div class="sectiontitle mt4 mb2">Where it came from</div>'+segBar(topParts(Object.keys(ib).map(function(k){ return {label:incCatName(k), value:ib[k], color:incCatColor(k)}; })), inc);
+    }
     $("actSummary").innerHTML = s;
 
     var sel = $("actCat");
-    sel.innerHTML = '<option value="">All categories</option><option value="__inc">Income only</option>'+S.cats.map(function(c){ return '<option value="'+c.id+'">'+esc(c.name)+'</option>'; }).join("");
+    sel.innerHTML = '<option value="">All categories</option><optgroup label="Spending">'+S.cats.map(function(c){ return '<option value="'+c.id+'">'+esc(c.name)+'</option>'; }).join("")+'</optgroup>'+
+      '<optgroup label="Income"><option value="__inc">All income</option>'+S.incCats.map(function(c){ return '<option value="inc:'+c.id+'">'+esc(c.name)+'</option>'; }).join("")+'</optgroup>';
     sel.value = ui.actCat;
     if(document.activeElement!==$("actSearch")) $("actSearch").value = ui.actQ;
     renderActList();
@@ -937,9 +1088,11 @@
   function renderActList(){
     var q = ui.actQ.trim().toLowerCase();
     var list = monthTx(ui.actYm).filter(function(t){
-      if(ui.actCat==="__inc" && t.type!=="inc") return false;
-      if(ui.actCat && ui.actCat!=="__inc" && (t.cat!==ui.actCat || t.type==="inc")) return false;
-      if(q && (t.note||"").toLowerCase().indexOf(q)<0 && catName(t.cat).toLowerCase().indexOf(q)<0) return false;
+      var f = ui.actCat;
+      if(f==="__inc"){ if(t.type!=="inc") return false; }
+      else if(f.indexOf("inc:")===0){ if(t.type!=="inc" || t.cat!==f.slice(4)) return false; }
+      else if(f && (t.cat!==f || t.type==="inc")) return false;
+      if(q && (t.note||"").toLowerCase().indexOf(q)<0 && txCatName(t).toLowerCase().indexOf(q)<0) return false;
       return true;
     }).sort(function(a,b){ return a.date<b.date?1:a.date>b.date?-1:(b.ts||0)-(a.ts||0); });
     if(!list.length){ $("actList").innerHTML = '<div class="empty">No transactions'+(q||ui.actCat?' match':'')+'.</div>'; $("actCount").textContent=""; return; }
@@ -951,8 +1104,8 @@
         cur = t.date;
         h += '<div class="dayhead"><span>'+(t.date===TODAY?"Today":prettyDate(t.date,{weekday:"short",month:"short",day:"numeric"}))+'</span><span class="num">'+(groups[t.date]? money(groups[t.date]) : "")+'</span></div><ul class="list" style="margin-top:0">';
       }
-      var inc = t.type==="inc", col = inc?tc("#059669"):catColor(t.cat), label = t.note || (inc?"Income":catName(t.cat));
-      h += '<li class="tap" data-act="editTx" data-v="'+t.id+'"><span class="avatar" style="background:'+col+'">'+esc(initials(label))+'</span><div class="grow"><div class="t1">'+esc(label)+'</div><div class="t2">'+(inc?"Income":esc(catName(t.cat)))+(t.bill?" · bill":"")+(t.debt?" · debt payment":"")+'</div></div><div class="amtcol num'+(inc?' inc':'')+'">'+(inc?"+":"−")+money(t.amt)+'</div></li>';
+      var inc = t.type==="inc", col = txColor(t), label = t.note || txCatName(t);
+      h += '<li class="tap" data-act="editTx" data-v="'+t.id+'"><span class="avatar" style="background:'+col+'">'+esc(initials(label))+'</span><div class="grow"><div class="t1">'+esc(label)+'</div><div class="t2">'+esc(txCatName(t))+(t.inc?" · recurring":"")+(t.bill?" · bill":"")+(t.debt?" · debt payment":"")+'</div></div><div class="amtcol num'+(inc?' inc':'')+'">'+(inc?"+":"−")+money(t.amt)+'</div></li>';
     });
     h += '</ul>';
     $("actList").innerHTML = h;
@@ -969,7 +1122,7 @@
     $("billHero").innerHTML = '<div class="herorow">'+
       ring(total? paid/total:0, "#fff", "rgba(255,255,255,.22)", '<span style="color:#fff">'+nPaid+'/'+bills.length+'</span>', '<span style="color:rgba(255,255,255,.8)">paid</span>')+
       '<div><div class="hk">Still to pay in '+monthName(ym)+'</div><div class="hv num">'+money0(total-paid)+'</div><div class="hs num">'+money0(paid)+' paid of '+money0(total)+'</div></div></div>'+
-      '<div class="hstats">'+hstat("Per month", money0(total))+hstat("Of income", S.income&&total? Math.round(total/S.income*100)+"%" : "—")+hstat(late?"Late":"Next due", late? late : nextDue? prettyDate(nextDue.due,{month:"short",day:"numeric"}) : "—")+'</div>'+
+      '<div class="hstats">'+hstat("Per month", money0(total))+hstat("Of income", planIncome()&&total? Math.round(total/planIncome()*100)+"%" : "—")+hstat(late?"Late":"Next due", late? late : nextDue? prettyDate(nextDue.due,{month:"short",day:"numeric"}) : "—")+'</div>'+
       (late? '<div class="hbanner">'+ICON_ALERT+plural(late,"bill")+' past due. Tick them off once they\'re paid.</div>' : '');
 
     $("calTitle").textContent = monthName(ym, true);
@@ -1103,18 +1256,37 @@
   // ---------- plan ----------
   function renderPlan(){
     if(document.activeElement !== $("incomeInput")) $("incomeInput").value = centsToInput(S.income);
-    var b = totalBudget(), un = S.income - b;
+    $("legacyIncome").classList.toggle("hide", S.incomes.length>0);
+    var cur = ymOf(TODAY);
+    $("incomeList").innerHTML = S.incomes.length ? '<ul class="list" style="margin-top:0">'+S.incomes.map(function(r){
+      var nx = nextPayday(r, addDays(TODAY, r.log[TODAY] ? 1 : 0));
+      return '<li class="tap" data-act="editIncome" data-v="'+r.id+'"><span class="avatar" style="background:'+incCatColor(r.cat)+'">'+esc(initials(r.name))+'</span>'+
+        '<div class="grow"><div class="t1">'+esc(r.name)+'</div><div class="t2">'+scheduleText(r)+(nx? ' · next '+prettyDate(nx,{month:"short",day:"numeric"}) : '')+' · '+esc(incCatName(r.cat))+'</div></div>'+
+        '<div class="amtcol num">'+money(r.amt)+'<div class="t2" style="text-align:right">≈ '+money0(typicalMonthly(r))+'/mo</div></div></li>';
+    }).join("")+'</ul>' : '<div class="empty" style="padding:4px 0 0">No recurring income yet. Add your paycheck, your wife\'s income and VA benefits.</div>';
+
+    var income = planIncome();
+    var b = totalBudget(), un = income - b;
     var bills = S.bills.reduce(function(a,x){ return a+x.amt; },0);
     var ih = '';
-    if(S.income){
+    if(income){
+      var expThis = expectedIncome(cur);
+      if(S.incomes.length) ih += '<div class="stats mb3">'+stat("Typical month", money0(income), "good")+stat(monthName(cur)+" expected", money0(expThis), "good")+'</div>'+
+        (expThis > income+100 ? '<p class="note" style="margin:-4px 0 12px">'+monthName(cur)+' has an extra payday. Budgets use the typical month, so the extra '+money0(expThis-income)+' is a bonus. Point it at a goal or debt.</p>' : '');
       var parts = topParts(S.cats.filter(function(c){ return c.budget>0; }).map(function(c){ return {label:c.name, value:c.budget, color:tc(c.color)}; }));
       if(un>0) parts.push({label:"Not yet budgeted", value:un, color:"var(--unbudget)"});
       ih += '<div class="stats">'+stat("Budgeted", money0(b))+stat(un>=0?"Not yet budgeted":"Over-budgeted", money0(Math.abs(un)), un>=0?"good":"bad")+'</div>';
-      if(parts.length) ih += '<div class="sectiontitle mt4 mb2">Where your income goes</div>'+segBar(parts, Math.max(S.income, b));
+      if(parts.length) ih += '<div class="sectiontitle mt4 mb2">Where your income goes</div>'+segBar(parts, Math.max(income, b));
       ih += un<0? '<div class="banner bad">'+ICON_ALERT+'Your budgets add up to more than your income.</div>' : un>0 ? '<p class="note" style="margin:10px 0 0">Tip: give the leftover '+money(un)+' a job. Put it toward a goal or extra debt payments.</p>' : '<div class="banner good">'+ICON_OK+'Every dollar has a job.</div>';
-      if(bills) ih += '<p class="note" style="margin:8px 0 0">Recurring bills: '+money(bills)+'/mo ('+Math.round(bills/S.income*100)+'% of income).</p>';
-    } else ih = '<p class="note" style="margin:0">Enter what lands in your account each month after taxes.</p>';
+      if(bills) ih += '<p class="note" style="margin:8px 0 0">Recurring bills: '+money(bills)+'/mo ('+Math.round(bills/income*100)+'% of income).</p>';
+    }
     $("incomeSummary").innerHTML = ih;
+    $("incCatEdit").innerHTML = S.incCats.map(function(c){
+      var n = S.tx.filter(function(t){ return t.type==="inc" && t.cat===c.id && ymOf(t.date)===cur; }).reduce(function(a,t){ return a+t.amt; },0);
+      return '<div class="editrow" style="grid-template-columns:auto 1fr auto auto"><button class="swatch" style="background:'+tc(c.color)+'" data-act="editIncCat" data-v="'+c.id+'" aria-label="Edit '+esc(c.name)+'"></button>'+
+        '<div class="t1" data-act="editIncCat" data-v="'+c.id+'" style="cursor:pointer">'+esc(c.name)+'</div><div class="note num">'+(n? money0(n)+' this month' : '')+'</div>'+
+        '<button class="iconbtn" data-act="editIncCat" data-v="'+c.id+'" aria-label="Edit">'+ICON_EDIT+'</button></div>';
+    }).join("");
 
     var ae = document.activeElement;
     if(!(ae && ae.dataset && ae.dataset.cid)){
@@ -1126,7 +1298,7 @@
       }).join("");
     }
     $("presetEdit").innerHTML = S.presets.length ? '<div class="chips">'+S.presets.map(function(p){
-      return '<span class="chip"><span class="dot" style="background:'+(p.type==="inc"?tc("#059669"):catColor(p.cat))+'"></span>'+esc(p.name)+' <span class="amt num">'+money(p.amt)+'</span><button class="x" data-act="delPreset" data-v="'+p.id+'" aria-label="Remove">'+ICON_X+'</button></span>';
+      return '<span class="chip"><span class="dot" style="background:'+(p.type==="inc"?incCatColor(p.cat):catColor(p.cat))+'"></span>'+esc(p.name)+' <span class="amt num">'+money(p.amt)+'</span><button class="x" data-act="delPreset" data-v="'+p.id+'" aria-label="Remove">'+ICON_X+'</button></span>';
     }).join("")+'</div>' : '<div class="empty" style="padding:4px 0">None yet.</div>';
   }
 
@@ -1147,19 +1319,22 @@
     t.id = uid(); t.ts = Date.now();
     S.tx.push(t); save(); refresh();
     var id = t.id;
-    toast((t.type==="inc"?"Added income ":"Added ")+money(t.amt)+(t.type==="inc"?"":" · "+catName(t.cat)), function(){ removeTx(id); });
+    toast((t.type==="inc"?"Added income ":"Added ")+money(t.amt)+" · "+txCatName(t), function(){ removeTx(id); });
   }
   function removeTx(id){
     var i = S.tx.findIndex(function(t){ return t.id===id; }); if(i<0) return null;
     var t = S.tx.splice(i,1)[0];
     if(t.bill){ var b = findBy(S.bills, t.bill); if(b && b.paid[ymOf(t.date)]===t.id) delete b.paid[ymOf(t.date)]; }
     if(t.debt){ var d = findBy(S.debts, t.debt); if(d) d.balance += t.amt; }
+    // A deleted payday stays deleted: it isn't re-added on the next launch.
+    if(t.inc){ var r = findBy(S.incomes, t.inc); if(r) r.log[t.occ||t.date] = "skip"; }
     return t;
   }
   function restoreTx(t){
     S.tx.push(t);
     if(t.bill){ var b = findBy(S.bills, t.bill); if(b) b.paid[ymOf(t.date)] = t.id; }
     if(t.debt){ var d = findBy(S.debts, t.debt); if(d) d.balance = Math.max(0, d.balance - t.amt); }
+    if(t.inc){ var r = findBy(S.incomes, t.inc); if(r) r.log[t.occ||t.date] = t.id; }
   }
 
   // ---------- sheets ----------
@@ -1175,22 +1350,24 @@
   function focusSoon(id){ setTimeout(function(){ var el=$(id); if(el) el.focus(); }, 60); }
 
   function openAdd(){
-    var type = "exp", catId = S.cats[0] && S.cats[0].id;
+    var type = "exp", catId = S.cats[0] && S.cats[0].id, incId = S.incCats[0] && S.incCats[0].id;
+    function chips(){ var list = type==="inc" ? S.incCats : S.cats, sel = type==="inc" ? incId : catId;
+      return list.map(function(c){ return '<button class="chip'+(c.id===sel?' on':'')+'" data-v="'+c.id+'"><span class="dot" style="background:'+tc(c.color)+'"></span>'+esc(c.name)+'</button>'; }).join(""); }
     openSheet('<h3>Add transaction</h3>'+
       '<div class="seg field" id="aType"><button data-v="exp" class="on">Expense</button><button data-v="inc" class="inc">Income</button></div>'+
       '<div class="money lg field"><span>$</span><input type="text" id="aAmt" inputmode="decimal" placeholder="0.00" autocomplete="off" /></div>'+
-      '<div class="chips field" id="aCats">'+S.cats.map(function(c){ return '<button class="chip'+(c.id===catId?' on':'')+'" data-v="'+c.id+'"><span class="dot" style="background:'+tc(c.color)+'"></span>'+esc(c.name)+'</button>'; }).join("")+'</div>'+
+      '<div class="chips field" id="aCats">'+chips()+'</div>'+
       '<div class="grid2 field"><div><label class="fieldlabel">Note</label><input type="text" id="aNote" placeholder="e.g. Costco" autocomplete="off" /></div>'+
       '<div><label class="fieldlabel">Date</label><input type="date" id="aDate" value="'+TODAY+'" /></div></div>'+
       '<label class="row gap2 tip"><input type="checkbox" id="aPreset" style="width:20px;height:20px;accent-color:var(--acc)" /> Save as a quick-add button</label>'+
       '<div class="actions"><button class="ghost" data-act="closeSheet">Cancel</button><button class="btn" id="aSave">Add expense</button></div>', function(){
-        segInit($("aType"), function(v){ type=v; $("aCats").classList.toggle("hide", v==="inc"); $("aSave").textContent = v==="inc"?"Add income":"Add expense"; });
-        $("aCats").onclick = function(e){ var b=e.target.closest("button"); if(!b) return; catId=b.dataset.v; Array.prototype.forEach.call($("aCats").children,function(x){ x.classList.toggle("on", x===b); }); };
+        segInit($("aType"), function(v){ type=v; $("aCats").innerHTML = chips(); $("aSave").textContent = v==="inc"?"Add income":"Add expense"; $("aSave").classList.toggle("green", v==="inc"); $("aNote").placeholder = v==="inc" ? "e.g. Overtime, Saturday shift" : "e.g. Costco"; });
+        $("aCats").onclick = function(e){ var b=e.target.closest("button"); if(!b) return; if(type==="inc") incId=b.dataset.v; else catId=b.dataset.v; Array.prototype.forEach.call($("aCats").children,function(x){ x.classList.toggle("on", x===b); }); };
         function go(){
           var amt = parseMoney($("aAmt").value);
           if(!(amt>0)){ $("aAmt").focus(); return; }
-          var t = { type:type, amt:amt, cat: type==="inc"?null:catId, note:$("aNote").value.trim(), date:$("aDate").value || TODAY };
-          if($("aPreset").checked) S.presets.push({ id:uid(), name: t.note || (type==="inc"?"Income":catName(t.cat)), amt:amt, cat:t.cat, type:type });
+          var t = { type:type, amt:amt, cat: type==="inc"?incId:catId, note:$("aNote").value.trim(), date:$("aDate").value || TODAY };
+          if($("aPreset").checked) S.presets.push({ id:uid(), name: t.note || txCatName(t), amt:amt, cat:t.cat, type:type });
           closeSheet(); addTx(t);
         }
         $("aSave").onclick = go;
@@ -1205,23 +1382,112 @@
     openSheet('<h3>Edit transaction</h3>'+
       '<div class="seg field" id="eType"><button data-v="exp" class="'+(type!=="inc"?"on":"")+'">Expense</button><button data-v="inc" class="inc '+(type==="inc"?"on":"")+'">Income</button></div>'+
       '<div class="field"><label class="fieldlabel">Amount</label><div class="money"><span>$</span><input type="text" id="eAmt" inputmode="decimal" value="'+centsToInput(t.amt)+'" /></div></div>'+
-      '<div class="field" id="eCatWrap"><label class="fieldlabel">Category</label><select id="eCat">'+catOptions(t.cat)+'</select></div>'+
+      '<div class="field" id="eCatWrap"><label class="fieldlabel">Category</label><select id="eCat"></select></div>'+
       '<div class="field"><label class="fieldlabel">Note</label><input type="text" id="eNote" value="'+esc(t.note)+'" /></div>'+
       '<div class="field"><label class="fieldlabel">Date</label><input type="date" id="eDate" value="'+t.date+'" /></div>'+
       '<div class="actions"><button class="ghost" data-act="closeSheet">Cancel</button><button class="btn" id="eSave">Save</button></div>'+
-      '<button class="ghost red mt3" id="eDel" style="width:100%">'+ICON_TRASH+'Delete</button>', function(){
-        $("eCatWrap").classList.toggle("hide", type==="inc");
-        segInit($("eType"), function(v){ type=v; $("eCatWrap").classList.toggle("hide", v==="inc"); });
+      '<button class="ghost red mt3" id="eDel" style="width:100%">'+ICON_TRASH+'Delete</button>'+
+      (t.inc && findBy(S.incomes, t.inc) ? '<p class="note" style="margin:12px 0 0">Added automatically from your recurring "'+esc(findBy(S.incomes,t.inc).name)+'". Changing it here only changes this payday.</p>' : ''), function(){
+        var keep = {exp: t.type!=="inc"? t.cat : null, inc: t.type==="inc"? t.cat : null};
+        function fill(){ $("eCat").innerHTML = type==="inc" ? incCatOptions(keep.inc) : catOptions(keep.exp); }
+        fill();
+        $("eCat").onchange = function(){ keep[type==="inc"?"inc":"exp"] = this.value; };
+        segInit($("eType"), function(v){ type=v; fill(); });
         $("eSave").onclick = function(){
           var amt = parseMoney($("eAmt").value); if(!(amt>0)){ $("eAmt").focus(); return; }
           if(t.debt && amt!==t.amt){ var d=findBy(S.debts,t.debt); if(d) d.balance = Math.max(0, d.balance + t.amt - amt); }
-          t.type = type; t.amt = amt; t.cat = type==="inc"?null:$("eCat").value; t.note = $("eNote").value.trim();
+          t.type = type; t.amt = amt; t.cat = $("eCat").value; t.note = $("eNote").value.trim();
           var nd = $("eDate").value || t.date;
           if(t.bill && ymOf(nd)!==ymOf(t.date)){ var b=findBy(S.bills,t.bill); if(b){ delete b.paid[ymOf(t.date)]; b.paid[ymOf(nd)]=t.id; } }
           t.date = nd;
           save(); closeSheet(); refresh(); toast("Saved");
         };
         $("eDel").onclick = function(){ var r = removeTx(id); save(); closeSheet(); refresh(); toast("Deleted "+money(r.amt), function(){ restoreTx(r); }); };
+      });
+  }
+
+  function incomeSheet(id){
+    var r = id ? findBy(S.incomes, id) : null;
+    var freq = r ? r.freq : "biweekly";
+    var nx = r ? (nextPayday(r, TODAY) || TODAY) : "";
+    openSheet('<h3>'+(r? 'Edit '+esc(r.name) : 'Add recurring income')+'</h3>'+
+      '<div class="field"><label class="fieldlabel">Name</label><input type="text" id="iN" placeholder="e.g. My paycheck, VA disability" value="'+(r? esc(r.name):'')+'" autocomplete="off" /></div>'+
+      '<div class="grid2 field"><div><label class="fieldlabel">Amount each payday</label><div class="money"><span>$</span><input type="text" id="iA" inputmode="decimal" placeholder="0.00" value="'+(r? centsToInput(r.amt):'')+'" /></div></div>'+
+      '<div><label class="fieldlabel">Category</label><select id="iC">'+incCatOptions(r? r.cat : null)+'</select></div></div>'+
+      '<div class="field"><label class="fieldlabel">How often</label><select id="iF">'+Object.keys(FREQ).map(function(k){ return '<option value="'+k+'"'+(k===freq?' selected':'')+'>'+FREQ[k]+'</option>'; }).join("")+'</select></div>'+
+      '<div class="field" id="iNextWrap"><label class="fieldlabel" id="iNextLabel">Next payday</label><input type="date" id="iNext" value="'+nx+'" /></div>'+
+      '<div class="grid2 field hide" id="iDaysWrap"><div><label class="fieldlabel">First payday of the month</label><input type="number" id="iD1" inputmode="numeric" min="1" max="31" value="'+(r&&r.freq==="semimonthly"? r.d1 : 1)+'" /></div>'+
+      '<div><label class="fieldlabel">Second payday</label><input type="number" id="iD2" inputmode="numeric" min="1" max="31" value="'+(r&&r.freq==="semimonthly"? r.d2 : 15)+'" /></div></div>'+
+      '<p class="note" style="margin:0">Each payday it\'s added to your income automatically. If one check is different, like extra hours, tap it in Activity and change the amount.</p>'+
+      '<div class="actions"><button class="ghost" data-act="closeSheet">Cancel</button><button class="btn green" id="iSave">Save</button></div>'+
+      (r? '<button class="ghost red mt3" id="iDel" style="width:100%">'+ICON_TRASH+'Stop this income</button>' : ''), function(){
+        var catTouched = !!r;
+        function sync(){
+          var f = $("iF").value;
+          $("iDaysWrap").classList.toggle("hide", f!=="semimonthly");
+          $("iNextWrap").classList.toggle("hide", f==="semimonthly");
+          $("iNextLabel").textContent = f==="monthly" ? "Next payment date" : "Next payday";
+        }
+        sync(); $("iF").onchange = sync;
+        $("iC").onchange = function(){ catTouched = true; };
+        $("iN").oninput = function(){ if(!catTouched){ var g = guessIncCat(this.value); if(g) $("iC").value = g; } };
+        $("iSave").onclick = function(){
+          var n = $("iN").value.trim(), a = parseMoney($("iA").value), f = $("iF").value;
+          if(!n){ $("iN").focus(); return; }
+          if(!(a>0)){ $("iA").focus(); return; }
+          var first = r ? r.first : null, d1, d2;
+          if(f==="semimonthly"){
+            d1 = parseInt($("iD1").value,10); d2 = parseInt($("iD2").value,10);
+            if(!(d1>=1&&d1<=31) || !(d2>=1&&d2<=31) || d1===d2){ toast("Enter two different days, 1 to 31"); return; }
+            var lo = Math.min(d1,d2), hi = Math.max(d1,d2); d1 = lo; d2 = hi;
+            // New or changed days start from today, so no back-dated paydays appear.
+            if(!r || r.freq!=="semimonthly" || r.d1!==d1 || r.d2!==d2) first = TODAY;
+          } else {
+            var nd = $("iNext").value; if(!nd){ $("iNext").focus(); toast("Pick the next payday"); return; }
+            if(!r || nd!==nx || r.freq!==f) first = nd;
+            d1 = Number(first.slice(8,10));
+          }
+          var src = r || {id:uid(), log:{}};
+          src.name = n; src.amt = a; src.cat = $("iC").value; src.freq = f; src.first = first; src.d1 = d1;
+          if(f==="semimonthly") src.d2 = d2; else delete src.d2;
+          if(!r) S.incomes.push(src);
+          var added = runRecurring();
+          save(); closeSheet(); refresh();
+          if(added.length) announceAdded(added); else toast(r? "Income updated" : n+" added. Next payday "+prettyDate(nextPayday(src, TODAY)||src.first,{month:"short",day:"numeric"}));
+        };
+        if(r) $("iDel").onclick = function(){ closeSheet(); confirmSheet("Stop "+r.name+"?", "No more paydays will be added. Paydays already logged stay in Activity.", "Stop", function(){
+          S.incomes = S.incomes.filter(function(x){ return x.id!==r.id; });
+          S.tx.forEach(function(t){ if(t.inc===r.id){ delete t.inc; delete t.occ; } });
+          save(); refresh(); toast(r.name+" stopped");
+        }); };
+        if(!r) focusSoon("iN");
+      });
+  }
+
+  function editIncCat(id){
+    var c = incCat(id); if(!c) return;
+    var color = c.color;
+    openSheet('<h3>Edit income category</h3>'+
+      '<div class="field"><label class="fieldlabel">Name</label><input type="text" id="kN" value="'+esc(c.name)+'" /></div>'+
+      '<div class="field"><label class="fieldlabel">Color</label><div class="colors" id="kColors">'+INC_COLORS.map(function(k){ return '<button data-v="'+k+'" style="background:'+tc(k)+'" class="'+(k===color?"on":"")+'"></button>'; }).join("")+'</div></div>'+
+      '<div class="actions"><button class="ghost" data-act="closeSheet">Cancel</button><button class="btn green" id="kSave">Save</button></div>'+
+      '<button class="ghost red mt3" id="kDel" style="width:100%">'+ICON_TRASH+'Delete category</button>', function(){
+        $("kColors").onclick = function(e){ var b=e.target.closest("button"); if(!b) return; color=b.dataset.v; Array.prototype.forEach.call($("kColors").children,function(x){ x.classList.toggle("on", x===b); }); };
+        $("kSave").onclick = function(){ var n=$("kN").value.trim(); if(!n){ $("kN").focus(); return; } c.name=n; c.color=color; save(); closeSheet(); refresh(); toast("Category saved"); };
+        $("kDel").onclick = function(){
+          if(S.incCats.length<=1){ toast("Keep at least one income category"); return; }
+          var rest = S.incCats.filter(function(x){ return x.id!==id; });
+          var fallback = (rest.filter(function(x){ return x.name==="Other income"; })[0] || rest[rest.length-1]);
+          var used = S.tx.filter(function(t){ return t.type==="inc" && t.cat===id; }).length + S.incomes.filter(function(r){ return r.cat===id; }).length;
+          closeSheet();
+          confirmSheet("Delete "+c.name+"?", used? "Income in it moves to "+esc(fallback.name)+"." : "Nothing uses it yet.", "Delete", function(){
+            S.incCats = rest;
+            S.tx.concat(S.presets).forEach(function(t){ if(t.type==="inc" && t.cat===id) t.cat = fallback.id; });
+            S.incomes.forEach(function(r){ if(r.cat===id) r.cat = fallback.id; });
+            if(ui.actCat==="inc:"+id) ui.actCat = "";
+            save(); refresh(); toast("Category deleted");
+          });
+        };
       });
   }
 
@@ -1382,7 +1648,7 @@
     var q = function(s){ s=String(s==null?"":s); return /[",\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s; };
     var rows = [["Date","Type","Category","Note","Amount"]];
     list.slice().sort(function(a,b){ return a.date<b.date?-1:1; }).forEach(function(t){
-      rows.push([t.date, t.type==="inc"?"Income":"Expense", t.type==="inc"?"":catName(t.cat), t.note||"", (t.type==="inc"?"":"-")+(t.amt/100).toFixed(2)]);
+      rows.push([t.date, t.type==="inc"?"Income":"Expense", txCatName(t), t.note||"", (t.type==="inc"?"":"-")+(t.amt/100).toFixed(2)]);
     });
     return rows.map(function(r){ return r.map(q).join(","); }).join("\n");
   }
@@ -1394,7 +1660,7 @@
         var s = JSON.parse(r.result);
         if(!s || s.v!==1 || !Array.isArray(s.tx)) throw new Error("Not a Budget backup file");
         confirmSheet("Restore this backup?", "It has "+plural(s.tx.length,"transaction")+". Everything on this phone now will be replaced by it.", "Restore", function(){
-          S = normalize(s); save(); refresh(); toast("Backup restored");
+          S = normalize(s); runRecurring(); save(); refresh(); toast("Backup restored");
         });
       }catch(e){ toast("Couldn't read that file: "+e.message); }
     };
@@ -1420,7 +1686,7 @@
       case "openAdd": openAdd(); break;
       case "usePreset":
         var p = findBy(S.presets, v);
-        if(p) addTx({ type:p.type||"exp", amt:p.amt, cat:p.type==="inc"?null:p.cat, note:p.name, date:TODAY });
+        if(p) addTx({ type:p.type||"exp", amt:p.amt, cat:p.cat, note:p.name, date:TODAY });
         break;
       case "delPreset":
         e.stopPropagation();
@@ -1450,6 +1716,23 @@
         save(); refresh(); toast("Added "+n);
         break;
       case "editCat": editCat(v); break;
+      case "addIncome": incomeSheet(null); break;
+      case "logPayday":
+        var lp = v.split("|"), lsrc = findBy(S.incomes, lp[0]);
+        if(lsrc){
+          var lt = {id:uid(), ts:Date.now(), type:"inc", amt:lsrc.amt, cat:lsrc.cat, note:lsrc.name, date:lp[1], inc:lsrc.id, occ:lp[1]};
+          var prev = lsrc.log[lp[1]];
+          S.tx.push(lt); lsrc.log[lp[1]] = lt.id; save(); refresh();
+          toast("Added "+money(lt.amt)+" · "+incCatName(lt.cat), function(){ removeTx(lt.id); if(prev) lsrc.log[lp[1]] = prev; else delete lsrc.log[lp[1]]; });
+        }
+        break;
+      case "editIncome": incomeSheet(v); break;
+      case "editIncCat": editIncCat(v); break;
+      case "addIncCat":
+        var icn = $("newIncCat").value.trim(); if(!icn){ $("newIncCat").focus(); return; }
+        S.incCats.push({ id:uid(), name:icn, color:nextIncColor() }); $("newIncCat").value = "";
+        save(); refresh(); toast("Added "+icn);
+        break;
       case "addCat":
         var cn = $("newCatName").value.trim(); if(!cn){ $("newCatName").focus(); return; }
         var cb = parseMoney($("newCatBudget").value);
@@ -1509,7 +1792,7 @@
   window.addEventListener("resize", function(){ clearTimeout(rz); rz = setTimeout(function(){ if(window.innerWidth!==lastW){ lastW = window.innerWidth; refresh(); } }, 200); });
 
   // Roll over to a new day or month if the app stays open past midnight.
-  function checkDay(){ var t = todayStr(); if(t!==TODAY){ var wasCur = ui.actYm===ymOf(TODAY); TODAY=t; if(wasCur) ui.actYm=ymOf(TODAY); refresh(); } }
+  function checkDay(){ var t = todayStr(); if(t!==TODAY){ var wasCur = ui.actYm===ymOf(TODAY); TODAY=t; if(wasCur) ui.actYm=ymOf(TODAY); var added = runRecurring(); refresh(); announceAdded(added); } }
   document.addEventListener("visibilitychange", function(){ if(!document.hidden) checkDay(); });
   setInterval(checkDay, 60000);
 
@@ -1519,7 +1802,9 @@
   });
 
   applyTheme();
+  var startAdded = runRecurring();
   showTab("home");
+  announceAdded(startAdded);
 })();
 </script>
 </body>
